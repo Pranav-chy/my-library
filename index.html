@@ -370,6 +370,9 @@ select.fmt{cursor:pointer;padding:0.35rem 0.5rem;font-size:0.8rem;max-width:100%
         <option value="">All Formats</option>
         <option>Hardcover</option><option>Paperback</option><option>Digital</option>
       </select>
+      <select id="filter-pic" class="admin-only" aria-label="Pictures" style="display:none;">
+        <option value="">All Pictures</option><option value="no">No picture yet</option>
+      </select>
       <button class="btn-add admin-only" id="btn-add-book" onclick="openModal()" style="display:none;">+ Add Book</button>
       <button class="btn-add admin-only" id="btn-import" onclick="openImport()" style="display:none;">⬆️ Import shelf list</button>
       <button class="btn-add admin-only" id="btn-covers" onclick="openCovers()" style="display:none;">🖼️ Find covers</button>
@@ -455,6 +458,9 @@ select.fmt{cursor:pointer;padding:0.35rem 0.5rem;font-size:0.8rem;max-width:100%
         <div class="cover-btns">
           <label class="cover-btn">📷 Use a photo<input type="file" id="f-photo" accept="image/*" onchange="coverPhoto(this)" style="position:absolute;width:1px;height:1px;opacity:0;"/></label>
           <button type="button" class="cover-btn" onclick="coverSearch()">🔎 Choose a cover online</button>
+          <button type="button" class="cover-btn" onclick="coverIsbn()">🔢 Use the ISBN (number at the barcode)</button>
+          <button type="button" class="cover-btn" onclick="coverGoogle()">🌐 Look in Google Images</button>
+          <button type="button" class="cover-btn" onclick="coverLink()">📋 Paste a picture link</button>
           <button type="button" class="cover-btn" onclick="coverSet('')">Remove picture</button>
         </div>
       </div>
@@ -694,7 +700,9 @@ function renderBooks(){
   const gf = document.getElementById('filter-genre').value;
   const sf = document.getElementById('filter-status').value;
   const ff = document.getElementById('filter-format').value;
+  const pf = isAdmin && document.getElementById('filter-pic').value;
   let filtered = books.filter(b=>{
+    if(pf && b.cover) return false;
     const matchQ = !q || (b.title||'').toLowerCase().includes(q) || (b.author||'').toLowerCase().includes(q);
     const matchG = !gf || (b.genre||'Other')===gf;
     const matchS = !sf || b.status===sf;
@@ -906,7 +914,7 @@ function renderReportPreview(){
 
 
 // ---- COVERS ----
-// b.cover is an Open Library image address, or a small photo saved with the book.
+// b.cover is an image address (Open Library, Amazon or Apple Books), or a small photo saved with the book.
 function coverHTML(b){
   const blank=`<div class="cover-blank">${impEsc(b.title||'')}</div>`;
   if(!b.cover) return blank;
@@ -920,16 +928,44 @@ function covSurname(a){
   const w=first.replace(/[.]/g,' ').trim().split(/\s+/).filter(x=>x.length>1);
   return /^unknown$/i.test(first.trim()) ? '' : (w[w.length-1]||'');
 }
-async function olSearch(params){
-  const u='https://openlibrary.org/search.json?'+new URLSearchParams({...params,fields:'title,subtitle,author_name,cover_i',lang:'en',limit:'15'});
+async function olSearch(params,all){
+  const u='https://openlibrary.org/search.json?'+new URLSearchParams({...params,fields:'title,subtitle,author_name,cover_i'+(all?',isbn':''),lang:'en',limit:'15'});
   for(let t=0;;t++){
     try{
       const r=await fetch(u);
-      if(r.ok) return ((await r.json()).docs||[]).filter(d=>d.cover_i>0);
+      if(r.ok) return ((await r.json()).docs||[]).filter(d=>all||d.cover_i>0);
       if(r.status>=400 && r.status<500 && r.status!==429) return [];
       throw new Error('Open Library answered '+r.status);
     }catch(e){ if(t>=3) throw e; await covWait(4000*(t+1)); }
   }
+}
+// Covers by ISBN. Known ISBNs of books that Open Library has no picture for: [title, isbn]
+const COVER_ISBN = [["Discover India: Off to Rajasthan", "9780143440802"], ["Discover India: Off to Himachal Pradesh", "9780143440826"], ["Discover India: Off to Uttar Pradesh", "9780143440734"], ["Discover India: Off to Uttarakhand", "9780143441007"], ["Discover India: Off to Bihar", "9780143440871"], ["Discover India: Off to Karnataka", "9780143440796"], ["Discover India: Off to West Bengal", "9780143440765"], ["Discover India: Off to Goa", "9780143440741"], ["Echoes of Eternity: A Journey Through Indian Thought", "9789360455194"], ["The Mad and Magical World of Sukumar Ray", "9789388322706"], ["Mostly Ghostly Stories", "9789389231601"], ["Wonder Girls", "9789386228802"], ["Excess Baggage", "9789353579739"], ["Leadership Secrets from the Mahabharata", "9780143030409"], ["Let's Talk Legacy", "9789362139993"], ["Thirteen Months in the Himalayas", "9789365694888"], ["The Hachette Anthology of Humorous Indian Writing", "9789357317580"], ["A Life in Words: Memoirs", "9780143420316"]];
+function isbn10(s){
+  s=String(s||'').toUpperCase().replace(/[^0-9X]/g,'');
+  if(/^\d{9}[\dX]$/.test(s)) return s;
+  if(!/^978\d{10}$/.test(s)) return '';
+  const d=s.slice(3,12); let n=0; for(let i=0;i<9;i++) n+=(10-i)*d[i];
+  const c=(11-n%11)%11; return d+(c===10?'X':c);
+}
+// true when the address holds a real picture (a missing one comes back as a tiny dot)
+const covOk = u => new Promise(r=>{ const im=new Image(), t=setTimeout(()=>r(false),12000); im.onload=()=>{clearTimeout(t);r(im.naturalWidth>40&&im.naturalHeight>40);}; im.onerror=()=>{clearTimeout(t);r(false);}; im.src=u; });
+async function isbnCover(s){
+  const t=isbn10(s), d=String(s).replace(/[^0-9Xx]/g,'');
+  const us=[...(t?[`https://images-na.ssl-images-amazon.com/images/P/${t}.01.L.jpg`]:[]),`https://covers.openlibrary.org/b/isbn/${d}-M.jpg?default=false`];
+  for(const u of us) if(await covOk(u)) return u;
+  return '';
+}
+let appleLast=0, appleBad=0;
+async function appleSearch(term,country){
+  if(appleBad>=3) return []; // Apple is not answering: carry on without it
+  await covWait(Math.max(0,appleLast+3200-Date.now())); appleLast=Date.now();
+  const u='https://itunes.apple.com/search?'+new URLSearchParams({term,media:'ebook',country,limit:'10'});
+  try{
+    const r=await fetch(u); if(!r.ok) throw new Error(r.status);
+    const l=(await r.json()).results||[]; appleBad=0;
+    return l.filter(x=>x.artworkUrl100&&x.trackName).map(x=>({title:x.trackName,author_name:[x.artistName||''],url:x.artworkUrl100.replace(/\/[^/]*$/,'/300x450bb.jpg')}));
+  }catch(e){ appleBad++; return []; }
 }
 const covName = t => String(t||'').replace(/^(Tintin|Geronimo Stilton|Thea Stilton Mouseford Academy|Discover India|Animal Ark|Tiara Friends|The Famous Five|The Adventures of Feluda|Ella Diaries[^:]*|Usborne Pet Guides|How the World Works|50 Ideas You Really Need to Know): (?=.)/,'');
 const covTitle = t => String(t||'').split(/[:(]|\s[–—]\s/)[0].trim() || String(t||'');
@@ -949,11 +985,21 @@ function covPick(b,docs){
   return best;
 }
 async function covFind(b){
+  const known=COVER_ISBN.find(x=>impWords(x[0]).join(' ')===impWords(b.title).join(' '));
+  if(known){ const u=await isbnCover(known[1]); if(u) return u; }
   b={...b,title:covName(b.title)};
-  const t=covTitle(b.title), a=covSurname(b.author);
-  if(a){ const d=covPick(b,await olSearch({title:t,author:a})); if(d) return d; await covWait(700); }
-  return covPick(b,await olSearch({title:t}));
+  const t=covTitle(b.title), a=covSurname(b.author), seen=[];
+  for(const q of [...(a?[{title:t,author:a}]:[]),{q:impWords(b.title).join(' ')+(a?' '+a:'')}]){
+    const l=await olSearch(q,true), d=covPick(b,l.filter(x=>x.cover_i>0));
+    if(d) return olCover(d.cover_i);
+    seen.push(...l.filter(x=>(x.isbn||[]).length)); await covWait(700);
+  }
+  const m=covPick(b,seen);
+  if(m) for(const s of m.isbn.filter(isbn10).slice(0,5)){ const u=await isbnCover(s); if(u) return u; }
+  for(const c of ['IN','US']){ const d=covPick(b,await appleSearch(t+(a?' '+a:''),c)); if(d) return d.url; }
+  return '';
 }
+const covTried = () => { try{ return new Set(JSON.parse(localStorage.getItem('covTried2')||'[]')); }catch(e){ return new Set(); } };
 window.openCovers = function(){
   if(!isAdmin||covBusy) return;
   if(!books.length){ alert('Your library has not loaded yet. Please wait a moment and try again.'); return; }
@@ -963,7 +1009,7 @@ window.openCovers = function(){
   d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:2000;display:flex;align-items:center;justify-content:center;padding:12px;';
   d.innerHTML=`<div style="background:#fff;color:#222;border-radius:12px;max-width:480px;width:100%;padding:18px;font-size:.92rem;">
     <h3 style="margin:0 0 8px;">Find covers</h3>
-    <p style="margin:0 0 10px;">${have} books have a picture, ${left} still to look up on Open Library.</p>
+    <p style="margin:0 0 10px;">${have} books have a picture, ${left} do not. This looks them up on Open Library, Amazon and Apple Books, and only accepts a picture when the title and author match. It can take 30 minutes or more; you can stop and carry on later.</p>
     <p id="cov-status" style="margin:10px 0;font-weight:600;min-height:2.4em;"></p>
     <div style="display:flex;gap:10px;justify-content:flex-end;">
       <button class="btn-add" id="cov-close" style="background:#666;" onclick="closeCovers()">Close</button>
@@ -976,16 +1022,17 @@ window.runCovers = async function(){
   if(!isAdmin||covBusy) return;
   const todo=books.filter(b=>!b.cover&&!b.coverOff), st=document.getElementById('cov-status'), go=document.getElementById('cov-go'), cl=document.getElementById('cov-close');
   covBusy=true; covStop=false; go.style.display='none'; cl.textContent='Stop';
+  const tried=covTried(), fresh=todo.filter(b=>!tried.has(b.firestoreId)); if(fresh.length) todo.splice(0,todo.length,...fresh);
   let n=0, ok=0, msg='';
   try{
     for(const b of todo){
       if(covStop) break;
       st.textContent=`Checked ${n} of ${todo.length}, found ${ok}. Now: ${b.title}. Keep this page open.`;
       const d=await covFind(b);
-      if(d){ await updateDoc(doc(db,'books',b.firestoreId),{cover:olCover(d.cover_i)}); ok++; }
-      n++; await covWait(700);
+      if(d){ await updateDoc(doc(db,'books',b.firestoreId),{cover:d}); ok++; }
+      n++; tried.add(b.firestoreId); try{ localStorage.setItem('covTried2',JSON.stringify([...tried])); }catch(e){}
     }
-    msg=(covStop?'Stopped. ':'Done. ')+`Checked ${n} of ${todo.length}, found ${ok} covers.`+(n-ok&&!covStop?` ${n-ok} not found: edit those books to add a photo.`:'');
+    msg=(covStop?'Stopped. ':'Done. ')+`Checked ${n} of ${todo.length}, found ${ok} covers.`+(n-ok&&!covStop?` ${n-ok} not found: choose “No picture yet” in the list above your books, open each one and add its picture.`:'');
   }catch(e){ msg=`Paused after ${n} books, ${ok} covers found: ${e.message}. Close this and press Find covers again to carry on.`; }
   covBusy=false; cl.textContent='Close'; st.textContent=msg; renderBooks();
 }
@@ -1004,6 +1051,27 @@ window.coverPhoto = async function(inp){
     coverSet(c.toDataURL('image/jpeg',0.72));
   }catch(e){ alert('That photo could not be read. Please try another one.'); }
 }
+window.coverIsbn = async function(){
+  const s=prompt('Type the ISBN: the 13-digit number at the barcode on the back cover.'); if(!s) return;
+  const box=document.getElementById('f-choices'), id=editingId, d=s.replace(/[^0-9Xx]/g,'');
+  if(d.length!==13&&d.length!==10){ box.textContent='An ISBN has 13 digits (10 in older books). Please check the number.'; return; }
+  box.textContent='Looking…'; const u=await isbnCover(d); if(editingId!==id) return;
+  if(u) coverSet(u); else box.textContent='No cover found for that ISBN. Try Google Images, or take a photo.';
+}
+window.coverGoogle = function(){
+  const t=document.getElementById('f-title').value.trim(), a=document.getElementById('f-author').value.trim();
+  if(!t){ alert('Please enter the title first.'); return; }
+  document.getElementById('f-choices').textContent='Save the picture you like and add it with “Use a photo”, or copy its image address and press “Paste a picture link”.';
+  window.open('https://www.google.com/search?udm=2&q='+encodeURIComponent(t+' '+(/^(unknown|not known)$/i.test(a)?'':a)+' book cover'),'_blank','noopener');
+}
+window.coverLink = async function(){
+  let s=prompt('Paste the image address here.'); if(!s) return; s=s.trim();
+  const box=document.getElementById('f-choices'), id=editingId;
+  try{ const g=new URL(s).searchParams.get('imgurl'); if(g) s=g; }catch(e){}
+  if(!/^https:\/\//i.test(s)&&!/^data:image\/(jpeg|png|webp);base64,/i.test(s)||s.length>300000){ box.textContent='That is not a picture link. In Google Images, open the picture, press and hold it, and copy the image address.'; return; }
+  box.textContent='Checking…'; const ok=await covOk(s); if(editingId!==id) return;
+  if(ok) coverSet(s); else box.textContent='That link does not open a picture. Save the picture and use “Use a photo” instead.';
+}
 window.coverSearch = async function(){
   const box=document.getElementById('f-choices'), t=document.getElementById('f-title').value.trim(), a=covSurname(document.getElementById('f-author').value), id=editingId, q=covTitle(covName(t));
   if(!t){ alert('Please enter the title first.'); return; }
@@ -1011,12 +1079,13 @@ window.coverSearch = async function(){
   try{
     let ds=a?await olSearch({title:q,author:a}):[];
     if(!ds.length) ds=await olSearch({title:q});
+    ds=[...ds.slice(0,8).map(d=>({...d,url:olCover(d.cover_i)})),...(await appleSearch(q+(a?' '+a:''),'IN')).slice(0,6)];
     if(editingId!==id) return;
     box.innerHTML='';
     if(!ds.length){ box.textContent='No covers found online. You can use a photo instead.'; return; }
-    ds.slice(0,12).forEach(d=>{
+    ds.forEach(d=>{
       const x=document.createElement('button'); x.type='button'; x.title=d.title+(d.author_name?' – '+d.author_name[0]:'');
-      x.innerHTML=`<div class="cover">${coverHTML({title:d.title,cover:olCover(d.cover_i)})}</div>`; x.onclick=()=>coverSet(olCover(d.cover_i)); box.appendChild(x);
+      x.innerHTML=`<div class="cover">${coverHTML({title:d.title,cover:d.url})}</div>`; x.onclick=()=>coverSet(d.url); box.appendChild(x);
     });
   }catch(e){ box.textContent='Open Library is not answering right now. Please try again later.'; }
 }
@@ -1326,6 +1395,7 @@ document.getElementById('search-input').addEventListener('input', renderBooks);
 document.getElementById('filter-genre').addEventListener('change', renderBooks);
 document.getElementById('filter-status').addEventListener('change', renderBooks);
 document.getElementById('filter-format').addEventListener('change', renderBooks);
+document.getElementById('filter-pic').addEventListener('change', renderBooks);
 
 </script>
 </body>
