@@ -128,6 +128,21 @@ select:focus{outline:none;border-color:var(--accent);}
   border-left:3px solid var(--warm);padding-left:0.75rem;
 }
 
+/* ---- COVERS ---- */
+.book-body{display:flex;gap:1rem;align-items:flex-start;}
+.book-info{flex:1;min-width:0;overflow-wrap:anywhere;}
+.book-body .book-meta{flex-wrap:wrap;gap:0.3rem 0.8rem;}
+.cover{width:84px;height:126px;flex:none;border-radius:4px;overflow:hidden;box-shadow:0 2px 8px var(--shadow);background:var(--warm);}
+.cover img{width:100%;height:100%;object-fit:cover;display:block;}
+.cover-blank{width:100%;height:100%;display:flex;align-items:center;justify-content:center;text-align:center;padding:0.4rem;
+  font-family:'Libre Baskerville',serif;font-size:0.66rem;line-height:1.35;color:#fff;background:linear-gradient(160deg,#2d6aa0,#0d2a4a);overflow:hidden;}
+.cover-edit{display:flex;gap:1rem;align-items:center;margin-bottom:1.25rem;}
+.cover-btns{display:flex;flex-direction:column;gap:0.5rem;align-items:flex-start;}
+.cover-btn{padding:0.55rem 0.9rem;border:none;border-radius:8px;background:var(--warm);color:var(--brown);font-family:'Karla',sans-serif;font-size:0.85rem;font-weight:600;cursor:pointer;display:inline-block;}
+.cover-choices{display:flex;flex-wrap:wrap;gap:0.6rem;margin-bottom:1.25rem;font-size:0.85rem;color:var(--mid);}
+.cover-choices button{border:2px solid transparent;border-radius:6px;padding:0;background:none;cursor:pointer;}
+.cover-choices button:hover,.cover-choices button:focus-visible{border-color:var(--accent);}
+
 /* ---- MODAL ---- */
 .overlay{
   position:fixed;inset:0;background:rgba(20,12,5,0.6);z-index:200;
@@ -343,6 +358,7 @@ select:focus{outline:none;border-color:var(--accent);}
       </select>
       <button class="btn-add admin-only" id="btn-add-book" onclick="openModal()" style="display:none;">+ Add Book</button>
       <button class="btn-add admin-only" id="btn-import" onclick="openImport()" style="display:none;">⬆️ Import shelf list</button>
+      <button class="btn-add admin-only" id="btn-covers" onclick="openCovers()" style="display:none;">🖼️ Find covers</button>
     </div>
     <div class="books-grid" id="books-grid"></div>
   </div>
@@ -418,6 +434,15 @@ select:focus{outline:none;border-color:var(--accent);}
     </div>
     <div class="modal-body">
       <input type="hidden" id="edit-id"/>
+      <div class="cover-edit">
+        <div class="cover" id="f-cover"></div>
+        <div class="cover-btns">
+          <label class="cover-btn">📷 Use a photo<input type="file" id="f-photo" accept="image/*" onchange="coverPhoto(this)" style="position:absolute;width:1px;height:1px;opacity:0;"/></label>
+          <button type="button" class="cover-btn" onclick="coverSearch()">🔎 Choose a cover online</button>
+          <button type="button" class="cover-btn" onclick="coverSet('')">Remove picture</button>
+        </div>
+      </div>
+      <div class="cover-choices" id="f-choices"></div>
       <div class="form-row">
         <div class="form-group">
           <label>Title *</label>
@@ -586,6 +611,7 @@ function applyAdminMode(){
 // ---- DATA ----
 let books = [];
 let editingId = null;
+let covBusy = false, covStop = false, covDraft;
 
 // Show loading state
 document.getElementById('books-grid').innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="emoji">⏳</div><p>Loading your library…</p></div>`;
@@ -594,6 +620,7 @@ document.getElementById('books-grid').innerHTML = `<div class="empty-state" styl
 onSnapshot(booksCol, (snapshot) => {
   books = snapshot.docs.map(d => ({ firestoreId: d.id, ...d.data() }));
   books.sort((a,b) => (b.createdAt||0) - (a.createdAt||0));
+  if(covBusy) return; // redraw once when the cover search ends
   renderBooks();
   // refresh whichever tab is active
   const active = document.querySelector('.tab-panel.active');
@@ -643,6 +670,9 @@ function renderBooks(){
           `:''}
         </div>
       </div>
+      <div class="book-body">
+      <div class="cover">${coverHTML(b)}</div>
+      <div class="book-info">
       <div class="book-title">${b.title}</div>
       <div class="book-author">by ${b.author}</div>
       <div class="book-meta">
@@ -655,6 +685,7 @@ function renderBooks(){
       ${b.review?`<div class="book-review-preview">"${b.review.slice(0,100)}${b.review.length>100?'…':''}"</div>`:''}
       ${b.notes?`<div style="margin-top:0.5rem;font-size:0.75rem;color:var(--light);">🏷️ ${b.notes}</div>`:''}
       ${b.purchase?`<div style="margin-top:0.3rem;font-size:0.75rem;color:var(--light);">🛒 ${b.purchase}</div>`:''}
+      </div></div>
     </div>
   `).join('');
   updateHeader();
@@ -733,6 +764,10 @@ window.openModal = function(firestoreId=null){
   document.getElementById('f-genre').value='Fiction';
   document.getElementById('f-status').value='Wishlist';
   setRatingDisplay(0);
+  covDraft = undefined;
+  document.getElementById('f-choices').innerHTML='';
+  document.getElementById('f-photo').value='';
+  document.getElementById('f-cover').innerHTML = coverHTML(books.find(x=>x.firestoreId===firestoreId)||{title:'No picture yet'});
   if(firestoreId){
     const b = books.find(x=>x.firestoreId===firestoreId);
     if(b){
@@ -772,6 +807,7 @@ window.saveBook = async function(){
     notes: document.getElementById('f-notes').value.trim(),
     date: new Date().toLocaleDateString('en-IN',{year:'numeric',month:'short',day:'numeric'})
   };
+  if(covDraft!==undefined){ data.cover=covDraft; data.coverOff=!covDraft; }
   try {
     if(editingId){
       await updateDoc(doc(db,'books',editingId), data);
@@ -819,6 +855,120 @@ function renderReportPreview(){
   </table>`;
 }
 
+
+// ---- COVERS ----
+// b.cover is an Open Library image address, or a small photo saved with the book.
+function coverHTML(b){
+  const blank=`<div class="cover-blank">${impEsc(b.title||'')}</div>`;
+  if(!b.cover) return blank;
+  return `<img loading="lazy" decoding="async" alt="Cover of ${impEsc(b.title||'')}" src="${impEsc(b.cover)}" data-t="${impEsc(b.title||'')}" onerror="coverBroken(this)">`;
+}
+window.coverBroken = function(img){ const d=document.createElement('div'); d.className='cover-blank'; d.textContent=img.dataset.t; img.replaceWith(d); }
+const olCover = id => `https://covers.openlibrary.org/b/id/${id}-M.jpg`;
+const covWait = ms => new Promise(r=>setTimeout(r,ms));
+function covSurname(a){
+  const first=String(a||'').replace(/\b(trans|ed|eds|comp)\.\s*/gi,'').split(/[,;&(]|\s(?:and|with)\s/)[0];
+  const w=first.replace(/[.]/g,' ').trim().split(/\s+/).filter(x=>x.length>1);
+  return /^unknown$/i.test(first.trim()) ? '' : (w[w.length-1]||'');
+}
+async function olSearch(params){
+  const u='https://openlibrary.org/search.json?'+new URLSearchParams({...params,fields:'title,subtitle,author_name,cover_i',lang:'en',limit:'15'});
+  for(let t=0;;t++){
+    try{
+      const r=await fetch(u);
+      if(r.ok) return ((await r.json()).docs||[]).filter(d=>d.cover_i>0);
+      if(r.status>=400 && r.status<500 && r.status!==429) return [];
+      throw new Error('Open Library answered '+r.status);
+    }catch(e){ if(t>=3) throw e; await covWait(4000*(t+1)); }
+  }
+}
+const covTitle = t => String(t||'').split(/[:(]|\s[–—]\s/)[0].trim() || String(t||'');
+// Only accept a cover when both the title and the author agree
+function covPick(b,docs){
+  const main=impMain(b.title), full=impWords(b.title).join(' ');
+  let best=null, score=0;
+  docs.forEach(d=>{
+    const names=(d.author_name||[]).join(' '), dm=impMain(d.title), df=impWords(d.title+' '+(d.subtitle||'')).join(' '), dt=impWords(d.title).join(' ');
+    const auth=impAuth(b.author,names);
+    let s=0;
+    if(auth && (dt===full||df===full)) s=4;
+    else if(auth && (dm===main||dt===main) && !/\bvol(ume)?\b/i.test(b.title)) s=3;
+    else if((dt===full||df===full) && full.split(' ').length>=4) s=2;
+    if(s>score){ score=s; best=d; }
+  });
+  return best;
+}
+async function covFind(b){
+  const t=covTitle(b.title), a=covSurname(b.author);
+  if(a){ const d=covPick(b,await olSearch({title:t,author:a})); if(d) return d; await covWait(700); }
+  return covPick(b,await olSearch({title:t}));
+}
+window.openCovers = function(){
+  if(!isAdmin||covBusy) return;
+  if(!books.length){ alert('Your library has not loaded yet. Please wait a moment and try again.'); return; }
+  document.getElementById('cover-box')?.remove();
+  const left=books.filter(b=>!b.cover&&!b.coverOff).length, have=books.filter(b=>b.cover).length;
+  const d=document.createElement('div'); d.id='cover-box';
+  d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:2000;display:flex;align-items:center;justify-content:center;padding:12px;';
+  d.innerHTML=`<div style="background:#fff;color:#222;border-radius:12px;max-width:480px;width:100%;padding:18px;font-size:.92rem;">
+    <h3 style="margin:0 0 8px;">Find covers</h3>
+    <p style="margin:0 0 10px;">${have} books have a picture, ${left} still to look up on Open Library.</p>
+    <p id="cov-status" style="margin:10px 0;font-weight:600;min-height:2.4em;"></p>
+    <div style="display:flex;gap:10px;justify-content:flex-end;">
+      <button class="btn-add" id="cov-close" style="background:#666;" onclick="closeCovers()">Close</button>
+      <button class="btn-add" id="cov-go" onclick="runCovers()" ${left?'':'disabled'}>Start</button>
+    </div></div>`;
+  document.body.appendChild(d);
+}
+window.closeCovers = function(){ if(covBusy){ covStop=true; document.getElementById('cov-status').textContent='Stopping…'; } else document.getElementById('cover-box')?.remove(); }
+window.runCovers = async function(){
+  if(!isAdmin||covBusy) return;
+  const todo=books.filter(b=>!b.cover&&!b.coverOff), st=document.getElementById('cov-status'), go=document.getElementById('cov-go'), cl=document.getElementById('cov-close');
+  covBusy=true; covStop=false; go.style.display='none'; cl.textContent='Stop';
+  let n=0, ok=0, msg='';
+  try{
+    for(const b of todo){
+      if(covStop) break;
+      st.textContent=`Checked ${n} of ${todo.length}, found ${ok}. Now: ${b.title}. Keep this page open.`;
+      const d=await covFind(b);
+      if(d){ await updateDoc(doc(db,'books',b.firestoreId),{cover:olCover(d.cover_i)}); ok++; }
+      n++; await covWait(700);
+    }
+    msg=(covStop?'Stopped. ':'Done. ')+`Checked ${n} of ${todo.length}, found ${ok} covers.`+(n-ok&&!covStop?` ${n-ok} not found: edit those books to add a photo.`:'');
+  }catch(e){ msg=`Paused after ${n} books, ${ok} covers found: ${e.message}. Close this and press Find covers again to carry on.`; }
+  covBusy=false; cl.textContent='Close'; st.textContent=msg; renderBooks();
+}
+window.coverSet = function(src){
+  covDraft=src;
+  document.getElementById('f-choices').innerHTML='';
+  document.getElementById('f-cover').innerHTML=coverHTML({title:document.getElementById('f-title').value||'No picture yet',cover:src});
+}
+window.coverPhoto = async function(inp){
+  const f=inp.files[0]; if(!f) return;
+  try{
+    const url=URL.createObjectURL(f), im=new Image(); im.src=url; await im.decode();
+    const k=Math.min(1,300/im.naturalWidth,450/im.naturalHeight), c=document.createElement('canvas');
+    c.width=Math.round(im.naturalWidth*k); c.height=Math.round(im.naturalHeight*k);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height); URL.revokeObjectURL(url);
+    coverSet(c.toDataURL('image/jpeg',0.72));
+  }catch(e){ alert('That photo could not be read. Please try another one.'); }
+}
+window.coverSearch = async function(){
+  const box=document.getElementById('f-choices'), t=document.getElementById('f-title').value.trim(), a=covSurname(document.getElementById('f-author').value), id=editingId;
+  if(!t){ alert('Please enter the title first.'); return; }
+  box.textContent='Looking…';
+  try{
+    let ds=a?await olSearch({title:covTitle(t),author:a}):[];
+    if(!ds.length) ds=await olSearch({title:covTitle(t)});
+    if(editingId!==id) return;
+    box.innerHTML='';
+    if(!ds.length){ box.textContent='No covers found online. You can use a photo instead.'; return; }
+    ds.slice(0,12).forEach(d=>{
+      const x=document.createElement('button'); x.type='button'; x.title=d.title+(d.author_name?' – '+d.author_name[0]:'');
+      x.innerHTML=`<div class="cover">${coverHTML({title:d.title,cover:olCover(d.cover_i)})}</div>`; x.onclick=()=>coverSet(olCover(d.cover_i)); box.appendChild(x);
+    });
+  }catch(e){ box.textContent='Open Library is not answering right now. Please try again later.'; }
+}
 
 // ---- IMPORT SHELF LIST ----
 // Each entry: [title, author, genre, year, pages, price]
