@@ -128,6 +128,11 @@ select:focus{outline:none;border-color:var(--accent);}
   border-left:3px solid var(--warm);padding-left:0.75rem;
 }
 
+/* ---- FORMAT ---- */
+.fmt{display:inline-block;font-family:'Karla',sans-serif;font-size:0.72rem;font-weight:600;color:var(--brown);background:var(--warm);border:none;border-radius:20px;padding:0.2rem 0.6rem;}
+select.fmt{cursor:pointer;padding:0.35rem 0.5rem;font-size:0.8rem;max-width:100%;}
+.tagline-row{display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center;}
+
 /* ---- COVERS ---- */
 .book-body{display:flex;gap:1rem;align-items:flex-start;}
 .book-info{flex:1;min-width:0;overflow-wrap:anywhere;}
@@ -356,6 +361,10 @@ select:focus{outline:none;border-color:var(--accent);}
         <option value="">All Status</option>
         <option>Read</option><option>Reading</option><option>Wishlist</option>
       </select>
+      <select id="filter-format" aria-label="Format">
+        <option value="">All Formats</option>
+        <option>Hardcover</option><option>Paperback</option><option>Digital</option>
+      </select>
       <button class="btn-add admin-only" id="btn-add-book" onclick="openModal()" style="display:none;">+ Add Book</button>
       <button class="btn-add admin-only" id="btn-import" onclick="openImport()" style="display:none;">⬆️ Import shelf list</button>
       <button class="btn-add admin-only" id="btn-covers" onclick="openCovers()" style="display:none;">🖼️ Find covers</button>
@@ -489,6 +498,10 @@ select:focus{outline:none;border-color:var(--accent);}
           <label>Purchase Location</label>
           <input type="text" id="f-purchase" placeholder="e.g. Amazon, local bookstore"/>
         </div>
+      </div>
+      <div class="form-group">
+        <label for="f-format">Format</label>
+        <select id="f-format"><option>Hardcover</option><option>Paperback</option><option>Digital</option></select>
       </div>
       <div class="form-group">
         <label>Your Rating</label>
@@ -643,16 +656,31 @@ function statusClass(s){
 }
 function stars(n){ return '★'.repeat(n)+'☆'.repeat(5-n); }
 
+// ---- FORMAT ---- a book with nothing saved counts as Hardcover
+const FORMATS={Hardcover:'📕',Paperback:'📖',Digital:'📱'};
+const fmtOf = b => FORMATS[b.format] ? b.format : 'Hardcover';
+function fmtHTML(b){
+  const f=fmtOf(b);
+  if(!isAdmin) return `<span class="fmt">${FORMATS[f]} ${f}</span>`;
+  return `<select class="fmt" aria-label="Format of ${impEsc(b.title||'')}" onclick="event.stopPropagation()" onchange="setFormat('${b.firestoreId}',this)">${Object.keys(FORMATS).map(x=>`<option value="${x}"${x===f?' selected':''}>${FORMATS[x]} ${x}</option>`).join('')}</select>`;
+}
+window.setFormat = async function(id,sel){
+  if(!isAdmin) return;
+  try{ await updateDoc(doc(db,'books',id),{format:sel.value}); }
+  catch(e){ alert('Error saving: '+e.message); renderBooks(); }
+}
+
 // ---- RENDER BOOKS ----
 function renderBooks(){
   const q = (document.getElementById('search-input').value||'').toLowerCase();
   const gf = document.getElementById('filter-genre').value;
   const sf = document.getElementById('filter-status').value;
+  const ff = document.getElementById('filter-format').value;
   let filtered = books.filter(b=>{
     const matchQ = !q || (b.title||'').toLowerCase().includes(q) || (b.author||'').toLowerCase().includes(q);
     const matchG = !gf || b.genre===gf;
     const matchS = !sf || b.status===sf;
-    return matchQ && matchG && matchS;
+    return matchQ && matchG && matchS && (!ff || fmtOf(b)===ff);
   });
   const grid = document.getElementById('books-grid');
   if(!filtered.length){
@@ -681,7 +709,7 @@ function renderBooks(){
         ${b.price?`<span>💰 ₹${parseFloat(b.price).toLocaleString('en-IN')}</span>`:''}
       </div>
       ${b.rating?`<div class="stars">${stars(b.rating)}</div>`:''}
-      <span class="book-status ${statusClass(b.status)}">${b.status}</span>
+      <div class="tagline-row"><span class="book-status ${statusClass(b.status)}">${b.status}</span>${fmtHTML(b)}</div>
       ${b.review?`<div class="book-review-preview">"${b.review.slice(0,100)}${b.review.length>100?'…':''}"</div>`:''}
       ${b.notes?`<div style="margin-top:0.5rem;font-size:0.75rem;color:var(--light);">🏷️ ${b.notes}</div>`:''}
       ${b.purchase?`<div style="margin-top:0.3rem;font-size:0.75rem;color:var(--light);">🛒 ${b.purchase}</div>`:''}
@@ -763,6 +791,7 @@ window.openModal = function(firestoreId=null){
   ['f-title','f-author','f-year','f-pages','f-price','f-purchase','f-review','f-notes'].forEach(i=>document.getElementById(i).value='');
   document.getElementById('f-genre').value='Fiction';
   document.getElementById('f-status').value='Wishlist';
+  document.getElementById('f-format').value='Hardcover';
   setRatingDisplay(0);
   covDraft = undefined;
   document.getElementById('f-choices').innerHTML='';
@@ -775,6 +804,7 @@ window.openModal = function(firestoreId=null){
       document.getElementById('f-author').value=b.author||'';
       document.getElementById('f-genre').value=b.genre||'Fiction';
       document.getElementById('f-status').value=b.status||'Wishlist';
+      document.getElementById('f-format').value=fmtOf(b);
       document.getElementById('f-year').value=b.year||'';
       document.getElementById('f-pages').value=b.pages||'';
       document.getElementById('f-price').value=b.price||'';
@@ -798,6 +828,7 @@ window.saveBook = async function(){
     title, author,
     genre: document.getElementById('f-genre').value,
     status: document.getElementById('f-status').value,
+    format: document.getElementById('f-format').value,
     year: document.getElementById('f-year').value,
     pages: document.getElementById('f-pages').value,
     price: document.getElementById('f-price').value,
@@ -844,10 +875,10 @@ function renderReportPreview(){
   const wrap=document.getElementById('report-preview-table');
   if(!books.length){ wrap.innerHTML='<p style="color:var(--light);font-size:0.9rem;">No books yet.</p>'; return; }
   wrap.innerHTML=`<table class="preview-table">
-    <thead><tr><th>#</th><th>Title</th><th>Author</th><th>Genre</th><th>Status</th><th>Year</th><th>Pages</th><th>Price</th><th>Rating</th><th>Purchased From</th></tr></thead>
+    <thead><tr><th>#</th><th>Title</th><th>Author</th><th>Genre</th><th>Status</th><th>Format</th><th>Year</th><th>Pages</th><th>Price</th><th>Rating</th><th>Purchased From</th></tr></thead>
     <tbody>${books.map((b,i)=>`<tr>
       <td>${i+1}</td><td><strong>${b.title}</strong></td><td>${b.author}</td><td>${b.genre}</td>
-      <td>${b.status}</td><td>${b.year||'—'}</td><td>${b.pages||'—'}</td>
+      <td>${b.status}</td><td>${fmtOf(b)}</td><td>${b.year||'—'}</td><td>${b.pages||'—'}</td>
       <td class="td-price">${b.price?'₹'+parseFloat(b.price).toLocaleString('en-IN'):'—'}</td>
       <td class="td-stars">${b.rating?'★'.repeat(b.rating):'—'}</td>
       <td>${b.purchase||'—'}</td>
@@ -1041,7 +1072,7 @@ window.runImport = async function(){
   let n=0, k=0;
   try{
     for(const [title,author,genre,year,pages,price] of items){
-      await addDoc(booksCol,{title,author,genre,status:'Wishlist',year,pages,price,purchase:'Amazon',rating:0,review:'',notes:'',date:today,createdAt:base+n});
+      await addDoc(booksCol,{title,author,genre,status:'Wishlist',format:'Hardcover',year,pages,price,purchase:'Amazon',rating:0,review:'',notes:'',date:today,createdAt:base+n});
       n++; st.textContent=`Adding ${n} of ${items.length}… keep this page open`;
     }
     for(const [it,b] of prices){ await updateDoc(doc(db,'books',b.firestoreId),{price:it[5]}); k++; }
@@ -1054,10 +1085,10 @@ window.runImport = async function(){
 // ---- DOWNLOAD CSV ----
 window.downloadCSV = function(){
   if(!isAdmin) return;
-  const headers=['#','Title','Author','Genre','Status','Year','Pages','Price (INR)','Rating','Purchased From','Review','Notes','Date Added'];
+  const headers=['#','Title','Author','Genre','Status','Format','Year','Pages','Price (INR)','Rating','Purchased From','Review','Notes','Date Added'];
   const rows=books.map((b,i)=>[
     i+1,`"${(b.title||'').replace(/"/g,'""')}"`,`"${(b.author||'').replace(/"/g,'""')}"`,
-    b.genre,b.status,b.year||'',b.pages||'',b.price||'',b.rating||'',
+    b.genre,b.status,fmtOf(b),b.year||'',b.pages||'',b.price||'',b.rating||'',
     `"${(b.purchase||'').replace(/"/g,'""')}"`,`"${(b.review||'').replace(/"/g,'""')}"`,
     `"${(b.notes||'').replace(/"/g,'""')}"`,b.date||''
   ]);
@@ -1068,7 +1099,7 @@ window.downloadCSV = function(){
 // ---- DOWNLOAD JSON ----
 window.downloadJSON = function(){
   if(!isAdmin) return;
-  triggerDownload('data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(books,null,2)),'my-library-backup.json');
+  triggerDownload('data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(books.map(b=>({...b,format:fmtOf(b)})),null,2)),'my-library-backup.json');
 }
 
 // ---- DOWNLOAD HTML REPORT ----
@@ -1103,8 +1134,8 @@ td{padding:0.65rem 0.75rem;border-bottom:1px solid #ddeaf8;}tr:nth-child(even) t
   <div class="sbox"><div class="n">${totalSpend?'₹'+totalSpend.toLocaleString('en-IN'):'—'}</div><div class="l">Total Spent</div></div>
 </div>
 <h2>All Books</h2>
-<table><thead><tr><th>#</th><th>Title</th><th>Author</th><th>Genre</th><th>Status</th><th>Year</th><th>Pages</th><th>Price</th><th>Rating</th></tr></thead>
-<tbody>${books.map((b,i)=>`<tr><td>${i+1}</td><td><strong>${b.title}</strong></td><td>${b.author}</td><td>${b.genre}</td><td>${b.status}</td><td>${b.year||'—'}</td><td>${b.pages||'—'}</td><td>${b.price?'₹'+parseFloat(b.price).toLocaleString('en-IN'):'—'}</td><td>${b.rating?'★'.repeat(b.rating):'—'}</td></tr>`).join('')}</tbody></table>
+<table><thead><tr><th>#</th><th>Title</th><th>Author</th><th>Genre</th><th>Status</th><th>Format</th><th>Year</th><th>Pages</th><th>Price</th><th>Rating</th></tr></thead>
+<tbody>${books.map((b,i)=>`<tr><td>${i+1}</td><td><strong>${b.title}</strong></td><td>${b.author}</td><td>${b.genre}</td><td>${b.status}</td><td>${fmtOf(b)}</td><td>${b.year||'—'}</td><td>${b.pages||'—'}</td><td>${b.price?'₹'+parseFloat(b.price).toLocaleString('en-IN'):'—'}</td><td>${b.rating?'★'.repeat(b.rating):'—'}</td></tr>`).join('')}</tbody></table>
 ${books.filter(b=>b.review).length?`<h2 style="margin-top:2rem">Reviews</h2>${books.filter(b=>b.review).map(b=>`<div class="review-block"><h4>${b.title} <span style="font-weight:normal;color:#888">by ${b.author}</span></h4><p style="font-style:italic;color:#2d6aa0">"${b.review}"</p></div>`).join('')}`:''}
 </body></html>`;
   triggerDownload('data:text/html;charset=utf-8,'+encodeURIComponent(html),'pranavs-library-report.html');
@@ -1120,6 +1151,7 @@ function triggerDownload(dataURI,filename){
 document.getElementById('search-input').addEventListener('input', renderBooks);
 document.getElementById('filter-genre').addEventListener('change', renderBooks);
 document.getElementById('filter-status').addEventListener('change', renderBooks);
+document.getElementById('filter-format').addEventListener('change', renderBooks);
 
 </script>
 </body>
