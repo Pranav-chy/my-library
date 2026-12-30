@@ -317,6 +317,8 @@ select.fmt{cursor:pointer;padding:0.35rem 0.5rem;font-size:0.8rem;max-width:100%
 /* ---- RESPONSIVE ---- */
 @media(max-width:640px){
   header{flex-direction:column;gap:1rem;text-align:center;}
+  .tagline{font-size:clamp(0.5rem,2.7vw,0.7rem);letter-spacing:0.09em;white-space:nowrap;}
+  header{padding-left:1rem;padding-right:1rem;}
   .main{padding:1.5rem 1rem;}
   .form-row{grid-template-columns:1fr;}
   .tabs{overflow-x:auto;}
@@ -329,7 +331,7 @@ select.fmt{cursor:pointer;padding:0.35rem 0.5rem;font-size:0.8rem;max-width:100%
 <header>
   <div class="logo-wrap">
     <div class="logo">Pranav's <span>Library</span></div>
-    <div class="tagline">Knowledge · Understanding · Wisdom</div>
+    <div class="tagline">Knowledge · Understanding · Wisdom · Action</div>
   </div>
   <div class="header-stats">
     <div class="stat"><div class="stat-num" id="hdr-total">0</div><div class="stat-lbl">Books</div></div>
@@ -1237,7 +1239,7 @@ td{padding:0.65rem 0.75rem;border-bottom:1px solid #ddeaf8;}tr:nth-child(even) t
 .review-block{background:#f0f6ff;border-left:4px solid #1565c0;padding:1rem 1.25rem;margin-bottom:1.25rem;border-radius:0 8px 8px 0;}
 @media print{body{margin:0;padding:1rem;}}</style></head><body>
 <h1>📚 Pranav's Library Report</h1>
-<div style="font-size:0.8rem;color:#1565c0;letter-spacing:0.15em;text-transform:uppercase;margin-bottom:0.5rem;">Knowledge · Understanding · Wisdom</div>
+<div style="font-size:0.8rem;color:#1565c0;letter-spacing:0.15em;text-transform:uppercase;margin-bottom:0.5rem;">Knowledge · Understanding · Wisdom · Action</div>
 <div class="meta">Generated on ${today} · ${total} books total</div>
 <div class="stats">
   <div class="sbox"><div class="n">${total}</div><div class="l">Total</div></div>
